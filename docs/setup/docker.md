@@ -2,23 +2,28 @@
 
 ## Preduslovi
 
-- Docker Desktop (Windows/Mac) ili Docker Engine (Linux)
-- Provjera: `docker --version` i `docker compose version`
+- Docker Desktop na Windowsu ili macOS-u, odnosno Docker Engine na Linuxu
+- Dostupne komande `docker --version` i `docker compose version`
 
 ## Konfiguracija
 
-Port registrara se podešava varijablom `REGISTRAR_PORT` (default `5000`).
-Za promjenu porta kopirati `.env.example` u `.env` i izmijeniti vrijednost:
+Registrar sluša TCP port određen varijablom `REGISTRAR_PORT`; podrazumijevana vrijednost je `5000`. U kontejneru je `REGISTRAR_BIND_HOST=0.0.0.0` kako bi registrar bio dostupan izvan kontejnera.
+
+Za promjenu porta kopirati `.env.example` u `.env` i promijeniti `REGISTRAR_PORT`:
 
 ```bash
-cp .env.example .env        # Windows: copy .env.example .env
+cp .env.example .env
 ```
 
-U kontejneru registrar uvijek sluša na `0.0.0.0`, kako bi bio dostupan izvan kontejnera.
+Na Windowsu:
 
-## Varijanta 1: Docker Compose (preporučeno)
+```powershell
+copy .env.example .env
+```
 
-Izgradnja i pokretanje:
+## Docker Compose
+
+Izgradnja i pokretanje registrara:
 
 ```bash
 docker compose up --build -d
@@ -36,63 +41,33 @@ Zaustavljanje:
 docker compose down
 ```
 
-## Varijanta 2: čisti Docker
-
-Izgradnja image-a:
+## Čisti Docker
 
 ```bash
 docker build -t videocall-registrar .
-```
-
-Pokretanje kontejnera:
-
-```bash
 docker run -d --name videocall-registrar -p 5000:5000 videocall-registrar
 ```
 
-Pokretanje na drugom portu (npr. 6000):
+Pokretanje na drugom portu, primjerice `6000`:
 
 ```bash
 docker run -d --name videocall-registrar -e REGISTRAR_PORT=6000 -p 6000:6000 videocall-registrar
 ```
 
-Logovi i zaustavljanje:
+## Provjera dostupnosti
 
-```bash
-docker logs -f videocall-registrar
-docker stop videocall-registrar
-docker rm videocall-registrar
-```
+U logu registrara očekuje se poruka oblika:
 
-## Provjera da je port dostupan klijentima
-
-U logu treba stajati:
-
-```
+```text
 Registrar sluša na 0.0.0.0:5000 (TCP)
 ```
 
-Provjera s istog računara (Windows PowerShell):
+Na Windowsu se port može provjeriti naredbom:
 
 ```powershell
 Test-NetConnection localhost -Port 5000
 ```
 
-Linux/Mac:
+Klijenti s drugog računara u lokalnoj mreži koriste IP adresu računara na kojem Docker objavljuje port, a ne internu IP adresu kontejnera. Tu adresu proslijediti klijentu preko `--host` ili varijable `REGISTRAR_HOST`.
 
-```bash
-nc -vz localhost 5000
-```
-
-Nakon spajanja u logu registrara pojavljuje se red `TCP konekcija od ...`.
-
-Klijenti s drugog računara u istoj LAN mreži koriste IP adresu računara na kojem
-radi Docker (npr. `192.168.1.10`), a ne IP adresu kontejnera. Tu adresu treba
-upisati u `REGISTRAR_HOST` na klijentu. Na Windowsu je potrebno dozvoliti port
-kroz firewall ako se klijenti ne mogu spojiti.
-
-## Napomena
-
-Signalizacija ide preko TCP-a. Registrar trenutno samo prima TCP konekcije i
-ispisuje primljene podatke u log. Obrada poruka `REGISTER`, `INVITE`, `ACK` i
-`BYE` dodaje se u zasebnoj priči.
+Registrar trenutno prima TCP konekcije, obrađuje `REGISTER` poruke i održava memorijski imenik aktivnih korisnika. Planirani pozivni tok koristi isti TCP kanal za prosljeđivanje signalizacije; video ostaje direktni UDP tok između klijenata.

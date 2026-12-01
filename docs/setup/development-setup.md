@@ -1,56 +1,50 @@
-# Development Setup
+# Razvojno okruženje
 
 ## Preduslovi
 
 - Python 3.11 ili noviji
 - Git
-- VS Code (preporučeno)
+- VS Code ili drugi editor po izboru
 
-## Kloniranje repozitorija
+## Kloniranje i virtualno okruženje
 
 ```bash
 git clone https://github.com/azra1etf/videocall.git
 cd videocall
-```
-
-## Kreiranje virtualnog okruženja
-
-```bash
 python -m venv .venv
 ```
 
-Aktivacija na Windowsu (PowerShell):
+Aktivacija na Windowsu:
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 ```
 
-Aktivacija na Linuxu:
+Aktivacija na Linuxu ili macOS-u:
 
 ```bash
 source .venv/bin/activate
 ```
 
-## Instalacija projekta i testnih zavisnosti
+## Instalacija
+
+Za projekat i testne zavisnosti:
 
 ```bash
 python -m pip install -e ".[dev]"
 ```
 
-Instalacija dodatnih biblioteka za video:
+Za planirane video zavisnosti:
 
 ```bash
 python -m pip install -e ".[video]"
 ```
 
-## Lokalna konfiguracija
+## Konfiguracija
 
-Datoteka `.env.example` sadrži primjer
-konfiguracije IP adresa i portova.
-Lokalna konfiguracija može se čuvati u `.env`
-datoteci koja se ne šalje na GitHub.
-Automatsko učitavanje konfiguracije bit će
-dodano tokom implementacije.
+Klijent čita `REGISTRAR_HOST` i `REGISTRAR_PORT` iz okruženja, a registrar `REGISTRAR_BIND_HOST` i `REGISTRAR_PORT`. Argumenti komandne linije imaju prednost nad varijablama okruženja.
+
+`.env.example` je primjer vrijednosti. Python klijent i registrar trenutno ne učitavaju `.env` automatski; vrijednosti za lokalno pokretanje treba postaviti u shellu ili proslijediti argumentima. Docker Compose učitava `.env` prema vlastitim pravilima.
 
 ## Pokretanje registrara
 
@@ -58,21 +52,28 @@ dodano tokom implementacije.
 python -m registrar.server
 ```
 
+Registrar sluša TCP veze i obrađuje registraciju korisnika.
+
 ## Pokretanje klijenta
 
 ```bash
 python -m client.app
 ```
 
-## Pokretanje testova
+Za neposrednu registraciju pri pokretanju:
+
+```bash
+python -m client.app --user alice
+```
+
+Postojeći terminalski klijent podržava `register <ime>`, `help` i `quit`. Dodatne radnje poziva definirane su u arhitekturi i protokolu kao cilj PB-12.
+
+## Testovi
+
+Iz korijena repozitorija pokrenuti:
 
 ```bash
 python -m pytest
 ```
 
-## Trenutno stanje
-
-Registrar i klijent trenutno sadrže osnovne
-ulazne tačke bez implementirane mrežne
-komunikacije. Funkcionalnosti će biti dodane
-tokom daljnjeg razvoja.
+Repozitorij sadrži testove za strukturu projekta, format signalizacijskih poruka, registry i TCP registrar. Ova uputa ne potvrđuje njihov rezultat izvršavanja.

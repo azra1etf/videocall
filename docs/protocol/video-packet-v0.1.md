@@ -1,158 +1,62 @@
-\# Definicija UDP video paketa i fragmentacije (v0.1)
+# Definicija UDP video paketa i fragmentacije (v0.1)
 
+Ovaj dokument definiše planirani binarni format za direktni prenos kodiranih video frejmova između dva klijenta preko UDP-a. Video tok je odvojen od TCP signalizacije i ne prolazi kroz registrar.
 
+## Struktura UDP paketa
 
-Ovaj dokument definiše binarni format paketa za direktni prenos kodiranih video frame-ova između dva klijenta preko UDP protokola.
+Jedan aplikacijski video paket sastoji se od zaglavlja od 20 bajtova i korisnog sadržaja (`payload`) od najviše 1400 bajtova. Ukupna veličina jednog UDP datagrama je zato najviše 1420 bajtova.
 
-
-
-\\---
-
-
-
-\## Struktura UDP paketa
-
-
-
-Ukupna veličina jednog UDP datagrama ograničena je na najviše 1420 bajtova, kako bi se izbjegla IP fragmentacija na standardnom Ethernet MTU od 1500 bajtova.
-
-
-
-```
-
-&#x20;0                   1                   2                   3
-
-&#x20;0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
-
+```text
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 |          Magic (2B)           |  Ver (1B)     |  Flags (1B)   |
-
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 |                        Frame ID (4B)                          |
-
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 |       Fragment ID (2B)        |      Total Fragments (2B)     |
-
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 |                        Timestamp (4B)                         |
-
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 | Quality (1B)  | Reserved (1B) |      Payload Length (2B)      |
-
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 |                                                               |
-
-|                 Payload (do 1400 bajtova)                     |
-
+|                 Payload (najviše 1400 B)                     |
 |                                                               |
-
 +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
-
 ```
 
-
-
-\### Opis polja zaglavlja (ukupno 20 bajtova, Big-Endian / Network Byte Order)
-
-
-
-Python `struct` format string: \*\*`!2sBB I HH I BBH`\*\*
-
-
-
-|Polje|Veličina|Tip (`struct`)|Opis|
-
-|-|-|-|-|
-
-|`magic`|2 B|`2s`|Magični bajtovi za identifikaciju protokola.|
-
-|`version`|1 B|`B`|Verzija formata paketa.|
-
-|`flags`|1 B|`B`|Rezervisano za bit-zastavice.|
-
-|`frame\\\_id`|4 B|`I`|Redni broj video frame-a.|
-
-|`fragment\\\_id`|2 B|`H`|Indeks trenutnog fragmenta unutar frame-a.|
-
-|`total\\\_fragments`|2 B|`H`|Ukupan broj fragmenata na koje je trenutni frame podjeljen.|
-
-|`timestamp`|4 B|`I`|Vremenska oznaka kreiranja frame-a u milisekundama od početka poziva.|
-
-|`quality`|1 B|`B`|Faktor kvaliteta kodeka korišten za kodiranje tog frame-a.|
-
-|`reserved`|1 B|`B`|Poravnanje zaglavlja na 20 bajtova.|
-
-|`payload\\\_len`|2 B|`H`|Dužina korisnog sadržaja u bajtovima.|
-
-|`payload`|1–1400 B|`bytes`|Dio bajt-niza komprimovanog frame-a.|
-
-
-
-\\---
-
-
-
-\## Pravila fragmentacije (Predajna strana)
-
-
-
-1\. Kamera hvata frame i vlastiti kodek ga kodira u niz bajtova `encoded\\\_frame`.
-
-2\. Definiše se maksimalna veličina korisnog tereta od 1400 bajta.
-
-3\. Računa se ukupan broj fragmenata:
-
-$$\\\\text{total\\\_fragments} = \\\\lceil L / 1400 \\\\rceil$$
-
-4\. `encoded\\\_frame` se dijeli na uzastopne odsječke od po 1400 bajtova.
-
-5\. Za svaki odsječak $i \\\\in \\\[0, \\\\text{total\\\_fragments} - 1]$ pakuje se 20-bajtno zaglavlje sa istim `frame\\\_id`, `timestamp` i `quality`, te šalje kao zaseban UDP datagram na IP i port iz `media` objekta druge strane.
-
-
-
-\\---
-
-
-
-\## 3\\. Pravila sastavljanja frame-a (Prijemna strana)
-
-
-
-1\. Validacija: Svaki primljeni datagram se provjerava (dužina >= 20 bajtova, `magic == b"VP"`, `version == 1`, `len(payload) == payload\\\_len`). Neispravni paketi se odbacuju.
-
-2\. Baferovanje po `frame\\\_id`: Prijemnik održava strukturu za sastavljanje aktivnih frame-ova, gdje se fragmenti spremaju po ključu `fragment\\\_id`.
-
-3\. Vanredni redoslijed i duplikati:
-
-
-
-&#x20;  \* Ako fragmenti stignu izvan redoslijeda, smještaju se na svoje tačne indekse.
-
-&#x20;  \* Ako stigne duplikat istog `frame\\\_id` i `fragment\\\_id`, prepisuje postojeći unos.
-
-4\. Kompletiranje frame-a:
-
-
-
-&#x20;  \* Kada broj primljenih jedinstvenih fragmenata za `frame\\\_id` postane jednak `total\\\_fragments`, fragmenti se spajaju, prosljeđuju dekoderu i prikazuju u prozoru.
-
-&#x20;  \* Svi stariji nepotpuni frame-ovi sa `id < frame\\\_id` odmah se brišu iz bafera.
-
-5\. Gubitak paketa i zastarjeli frame-ovi:
-
-
-
-&#x20;  \* Nema ponovnog slanja izgubljenih video paketa.
-
-&#x20;  \* Ako frame ne bude kompletiran dok ne stigne noviji kompletan frame ili dok ne istekne kratak prozor čekanja, nepotpuni frame se odbacuje, a na ekranu ostaje posljednji uspješno dekodirani frame.
-
-
-
-
-
+### Polja zaglavlja
+
+Python `struct` format: **`!2sBBIHHIBBH`**
+
+| Polje | Veličina | Tip (`struct`) | Opis |
+|---|---:|---|---|
+| `magic` | 2 B | `2s` | Magični bajtovi za identifikaciju protokola. |
+| `version` | 1 B | `B` | Verzija formata paketa. |
+| `flags` | 1 B | `B` | Rezervisano za bit-zastavice. |
+| `frame_id` | 4 B | `I` | Redni broj video frejma. |
+| `fragment_id` | 2 B | `H` | Indeks fragmenta unutar frejma. |
+| `total_fragments` | 2 B | `H` | Ukupan broj fragmenata frejma. |
+| `timestamp` | 4 B | `I` | Vrijeme kreiranja frejma u milisekundama od početka poziva. |
+| `quality` | 1 B | `B` | Faktor kvaliteta korišten pri kodiranju frejma. |
+| `reserved` | 1 B | `B` | Poravnanje zaglavlja na 20 bajtova. |
+| `payload_len` | 2 B | `H` | Dužina korisnog sadržaja u bajtovima. |
+| `payload` | 1–1400 B | `bytes` | Dio kodiranog frejma. |
+
+## Fragmentacija na predajnoj strani
+
+1. Kamera predaje frejm vlastitom kodeku, koji proizvodi niz bajtova `encoded_frame`.
+2. Predajna strana dijeli taj niz na uzastopne dijelove od najviše 1400 bajtova.
+3. Broj fragmenata je `ceil(dužina encoded_frame / 1400)`.
+4. Svaki fragment dobija isto `frame_id`, `timestamp`, `quality` i `total_fragments`, a vlastito `fragment_id`.
+5. Svaki fragment se šalje kao zaseban UDP datagram na IP adresu i port druge strane dogovorene signalizacijom.
+
+## Sastavljanje na prijemnoj strani
+
+1. Prijemnik provjerava minimalnu dužinu, `magic`, verziju i podudaranje stvarne dužine sadržaja s `payload_len`.
+2. Fragmente čuva po `frame_id` i `fragment_id`.
+3. Fragmenti pristigli izvan redoslijeda smještaju se na odgovarajuće indekse.
+4. Duplikat istog `frame_id` i `fragment_id` zamjenjuje prethodno spremljeni fragment.
+5. Kada su primljeni svi jedinstveni fragmenti od `0` do `total_fragments - 1`, oni se spajaju, dekodiraju i prikazuju.
+6. Stariji nepotpuni frejmovi se odbacuju. Video paketi se ne šalju ponovo; dok nema potpunog novog frejma, prikazuje se posljednji uspješno dekodirani frejm.

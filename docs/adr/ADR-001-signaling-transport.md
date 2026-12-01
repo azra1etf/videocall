@@ -1,54 +1,27 @@
-\# ADR-001: Transport signalizacije
+# ADR-001: Transport signalizacije
 
+* **Status:** Prihvaćeno
+* **Kontekst:** Video poziv — signalizacijski protokol
 
+## Kontekst i problem
 
-\* \*\*Status:\*\* Prihvaćeno
+Registrar i klijenti razmjenjuju signalizacijske poruke za registraciju i upravljanje pozivom. Signalizacijski kanal mora omogućiti razmjenu JSON poruka između dva klijenta i centralnog registrara unutar lokalne mreže.
 
-\* \*\*Datum:\*\* 2026-11-30
+Razmatrani su TCP i UDP. UDP bi zahtijevao da aplikacija samostalno rješava pouzdanu dostavu, redoslijed poruka, ponovna slanja i duplikate signalizacijskih poruka.
 
-\* \*\*Kontekst:\*\* Projekat 2 – Video poziv (Signalizacijski protokol)
+## Odluka
 
+Za signalizaciju se koristi TCP.
 
+Svaki klijent održava TCP vezu prema registraru. Signalizacijska poruka je UTF-8 JSON objekat završen znakom novog reda. Registrar koristi te veze za odgovor na registraciju i za planirano prosljeđivanje signalizacije između učesnika poziva.
 
-\## Kontekst i problem
+UDP ostaje namijenjen isključivo direktnom prenosu video paketa između klijenata.
 
+## Obrazloženje i posljedice
 
-
-Sistem se sastoji od centralnog registrara i dva klijenta koji razmjenjuju kontrolne poruke (`REGISTER`, `INVITE`, `RINGING`, `ACCEPTED`, `ACK`, `BYE` i odgovore o greškama). Potrebno je odabrati transportni protokol (UDP ili TCP) za signalizacijski kanal.
-
-
-
-\## UDP vs TCP
-
-
-
-1\. UDP: Bespojni protokol orijentisan na datagrame, identičan standardnom SIP pristupu, gdje jedan datagram prirodno predstavlja jednu kompletnu signalizacijsku poruku.
-
-2\. TCP: Pruža pouzdanu isporuku na nivou OS-a, ali zahtijeva uspostavu i održavanje trajnih konekcija (handshake), troši resurse po otvorenom socket-u na registraru i zahtijeva ručno uokvirivanje poruka jer je protokol toka.
-
-
-
-\## Odluka
-
-
-
-Za signalizacijski kanal biramo UDP uz implementaciju aplikativnog mehanizma pouzdanosti.
-
-
-
-\## Obrazloženje i posljedice
-
-
-
-\* Framing: Jedan UDP datagram odgovara tačno jednoj JSON poruci, čime se izbjegava problem spajanja paketa u TCP toku.
-
-\* Jedinstven mrežni model:I signalizacija i video prenos koriste UDP sockete, što pojednostavljuje mrežnu arhitekturu i rad bez održavanja otvorenih TCP sesija na registraru.
-
-\* Usklađenost sa SIP standardom:Projekat je rađen po uzoru na SIP, koji primarno koristi UDP zbog niske latencije i jednostavnog skaliranja.
-
-\* Problem UDP:Pošto UDP može izgubiti ili duplirati datagram, u aplikativnom sloju se implementira eksponencijalna retransmisija i obrada dupliranih poruka.
-
-
-
-
-
+- TCP osigurava pouzdanu i uređenu dostavu bajtova, pa aplikacija ne implementira UDP retransmisije signalizacijskih poruka.
+- TCP je jednostavniji za mali razvojni tim i odgovara postojećoj implementaciji registrara i klijenta.
+- Pošto je TCP tok bajtova, aplikacija razgraničava poruke znakom novog reda i ograničava njihovu veličinu.
+- Klijent i registrar održavaju trajnu vezu tokom registracije. Zatvaranje veze mora ukloniti registraciju i osloboditi stanje povezano s pozivom.
+- Aplikacijske poruke, uključujući `ACK`, i dalje imaju semantičku ulogu u upravljanju pozivom. One nisu zamjena za TCP potvrde dostave.
+- Aplikacija mora imati pravila za čekanje korisničkog odgovora, prekid veze i čišćenje stanja poziva. Konkretne vrijednosti vremenskih ograničenja nisu definisane ovom odlukom.

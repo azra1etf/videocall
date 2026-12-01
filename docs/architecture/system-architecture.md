@@ -1,131 +1,86 @@
-# Arhitektura sistema – Video poziv
+# Arhitektura sistema — video poziv
 
+Ovaj dokument opisuje ciljnu arhitekturu proizvoda: video poziv jedan-na-jedan između dva računara u istoj lokalnoj mreži.
 
-## 1. Pregled
+## Pregled
 
-Sistem se sastoji od tri izvršne komponente:
-
-| Komponenta | Broj instanci | Gdje radi |
-|---|---|---|
-| Registrar | 1 | Docker kontejner |
-| Klijent A | 1 | Računar 1 |
-| Klijent B | 1 | Računar 2 (ista LAN mreža) |
-
-Osnovno pravilo: **signalizacija ide preko registrara, video ide direktno između klijenata.** Video nikada ne prolazi kroz registrar.
-
-Obim: dva računara, ista lokalna mreža, poziv jedan-na-jedan. NAT, internet pozivi i zvuk nisu dio obaveznog dijela.
-
-## 2. Dijagram arhitekture
+Sistem ima jedan registrar i dva klijenta. Signalizacija ide preko TCP-a između svakog klijenta i registrara. Registrar prosljeđuje signalizacijske poruke između učesnika. Video se nakon uspostave poziva šalje direktno između klijenata preko UDP-a i ne prolazi kroz registrar.
 
 ```mermaid
 flowchart TB
-    R["<b>Registrar</b><br/>korisnik → adresa/veza<br/>(Docker kontejner, TCP)"]
-    A["<b>Klijent A</b><br/>CLI komande · mašina stanja<br/>codec · kamera i prozor"]
-    B["<b>Klijent B</b><br/>CLI komande · mašina stanja<br/>codec · kamera i prozor"]
-
-    A <-->|"signalizacija (TCP, tekstualne poruke)<br/>REGISTER, INVITE, ACK, BYE"| R
-    B <-->|"signalizacija (TCP, tekstualne poruke)<br/>REGISTER, INVITE, ACK, BYE"| R
-    A <==>|"video: UDP paketi (fragmenti frejma)<br/>direktno, bez registrara"| B
+    R[Registrar<br/>korisnik → aktivna TCP veza]
+    A[Klijent A<br/>CLI · stanje poziva · codec · kamera]
+    B[Klijent B<br/>CLI · stanje poziva · codec · kamera]
+    A <-->|TCP signalizacija| R
+    B <-->|TCP signalizacija| R
+    A <-->|UDP video paketi| B
 ```
 
-Video tok (podebljana strelica) postoji tek kada je poziv uspostavljen. 
+## Komponente
 
-## 3. Komponente i odgovornosti
+### Registrar
 
-### 3.1 Registrar
+Registrar održava memorijski imenik registrovanih korisnika. Zapis povezuje korisničko ime, prijavljenu adresu, aktivnu TCP vezu i stanje dostupnosti. Nema bazu podataka, trajne korisničke račune ni autentifikaciju.
 
-Odgovornosti:
-- **Registracija:** prima `REGISTER`, validira poruku, upisuje korisnika.
-- **Pamćenje adrese:** u memorijskom rječniku (bez baze) čuva korisničko ime, adresu/vezu i status (npr. `IDLE`, `BUSY`).
-- **Pronalaženje:** pretraga korisnika po imenu; ako ne postoji, vraća `USER_NOT_FOUND`.
-- **Signalizacijsko povezivanje:** prosljeđuje `INVITE` i odgovore (`RINGING`, `ACCEPTED`, `REJECTED`, `BUSY`), te `ACK` i `BYE` između pozivaoca i pozvanog.
-- **Robusnost:** neispravna poruka ili pad jedne konekcije ne smije srušiti registrar. Podržava najmanje dvije istovremene klijentske konekcije.
+Registrar prima `REGISTER`, validira korisničko ime i vraća odgovor. Ista veza može osvježiti adresu; drugo aktivno povezivanje s istim imenom se odbija. Pri zatvaranju TCP veze registrar uklanja korisnika vezanog za tu vezu.
 
-Registrar ne obrađuje video i ne zna ništa o codecu.
+Za poziv registrar prema odabranom proxy modelu prosljeđuje `INVITE`, odgovore, `ACK` i `BYE` aktivnoj vezi drugog učesnika. Također čuva stanje potrebno za provjeru zauzetosti i oslobađanje resursa pri prekidu veze.
 
+### Klijent
 
-### 3.2 Klijent
+Klijent se registruje, upravlja stanjem poziva i prikazuje poruke korisniku. Ciljne terminalske radnje su `register <ime>`, `call <ime>`, `accept`, `reject`, `hangup`, `help` i `quit`.
 
-Odgovornosti:
-- **Komande (terminal):** npr. `register <ime>`, `call <ime>`, `accept`, `reject`, `hangup`, `quit`.
-- **Signalizacija:** šalje i prima poruke prema registraru, koristeći zajednički parser/serializer.
-- **Mašina stanja poziva:** stanja pozivaoca i pozvanog (npr. `IDLE`, `CALLING`, `RINGING`, `IN_CALL`, `TERMINATING`). Nakon prekida oba klijenta se vraćaju u `IDLE`. Tačna stanja i prijelazi definišu se u `signaling-protocol-v0.1.md`.
-- **Codec:** kodiranje frejma s kamere i dekodiranje primljenog frejma (JPEG-like, DCT, kvantizacija, zlib).
-- **Video transport:** dijeljenje kodiranog frejma u UDP pakete, slanje, prijem i sastavljanje, uključujući paketne izvan redoslijeda; nepotpun frejm se odbacuje.
-- **Kamera i prozor:** OpenCV, samo za snimanje, prikaz i čitanje video fajlova.
+Pozivalac prelazi kroz `IDLE`, `CALLING`, `RINGING` i `IN_CALL`. Pozvani klijent prelazi kroz `IDLE`, `INCOMING_RINGING`, `WAIT_ACK` i `IN_CALL`. `BYE` i zatvaranje veze oslobađaju poziv i vraćaju klijenta u stanje iz kojeg je moguć novi poziv.
 
-## 4. Komunikacija
+Klijent povezuje signalizaciju, video codec, UDP transport, kameru i prikaz slike. Codec obrađuje frejmove, a transport ih fragmentira i sastavlja bez poznavanja interne strukture kodeka.
 
-| Veza | Protokol | Sadržaj | 
-|---|---|---| 
-| Klijent ↔ Registrar | TCP  | tekstualne poruke zahtjev–odgovor | 
-| Klijent ↔ Klijent | UDP | video paketi | 
-
-Tok poziva (sažeto):
+## Tok poziva
 
 ```mermaid
 sequenceDiagram
     participant A as Klijent A
     participant R as Registrar
     participant B as Klijent B
-    A->>R: REGISTER (alice)
-    R-->>A: OK
-    B->>R: REGISTER (bob)
-    R-->>B: OK
-    A->>R: INVITE (to=bob, opis video toka)
+    A->>R: REGISTER
+    R-->>A: 200 OK
+    B->>R: REGISTER
+    R-->>B: 200 OK
+    A->>R: INVITE
     R->>B: INVITE
-    B-->>R: RINGING
-    R-->>A: RINGING
-    B-->>R: ACCEPTED
-    R-->>A: ACCEPTED
+    B-->>R: 180 RINGING
+    R-->>A: 180 RINGING
+    B-->>R: 200 ACCEPTED
+    R-->>A: 200 ACCEPTED
     A->>R: ACK
     R->>B: ACK
-    A-)B: video (UDP, direktno)
-    B-)A: video (UDP, direktno)
+    A-->>B: UDP video
     A->>R: BYE
     R->>B: BYE
+    B-->>R: 200 OK
+    R-->>A: 200 OK
 ```
 
-`INVITE` nosi opis video toka: IP adresu, port, codec, rezoluciju i FPS. Na osnovu toga klijenti znaju kamo direktno slati video.
+`404 USER_NOT_FOUND`, `486 BUSY` i `603 REJECTED` prekidaju neuspjeli pokušaj poziva bez uspostave video toka.
 
-## 5. Logički moduli
+## Moduli i zavisnosti
 
+| Modul | Odgovornost |
+|---|---|
+| `signaling` | JSON format poruka, validacija i pomoćne funkcije za zahtjeve i odgovore. |
+| `registrar` | TCP server, memorijski imenik i obrada signalizacije. |
+| `client` | Terminalski interfejs, TCP veza prema registraru i mašina stanja poziva. |
+| `codec` | Kodiranje i dekodiranje slike. |
+| `transport` | UDP video paketi, fragmentacija i sastavljanje frejmova. |
 
-| Modul | Odgovornost | Koriste ga |
+`registrar` koristi samo `signaling`; ne obrađuje video. `codec` ne zna ništa o mreži, a `transport` radi s kodiranim bajtovima. `client` povezuje te module.
+
+## Konfiguracija
+
+| Varijabla ili argument | Koristi je | Značenje |
 |---|---|---|
-| `registrar` | server, registry (rječnik korisnika), handleri zahtjeva | samo registrar |
-| `client` | terminalske komande (`app.py`), mrežna veza (`connection.py`), glavna petlja | klijent |
-| `signaling` | format poruka, parser/serializer, mašina stanja poziva | **registrar i klijent** |
-| `codec` | RGB↔YCbCr, 4:2:0, DCT, kvantizacija, cik-cak, zlib; PSNR | klijent |
-| `transport` | video paket (zaglavlje), fragmentacija, sastavljanje frejma, UDP slanje/prijem | klijent |
+| `REGISTRAR_HOST` ili `--host` | klijent | Adresa registrara; podrazumijevano `127.0.0.1`. |
+| `REGISTRAR_PORT` ili `--port` | klijent i registrar | TCP port registrara; podrazumijevano `5000`. |
+| `REGISTRAR_BIND_HOST` ili `--host` | registrar | Adresa na kojoj registrar sluša; podrazumijevano `0.0.0.0`. |
+| `VIDEO_PORT` | `.env.example` | Rezervisana vrijednost; trenutni klijentski kod je ne čita. |
 
-Pravila zavisnosti:
-- `signaling` je zajednički modul; parser/serializer se **ne duplicira** u klijentu i registraru.
-- `codec` ne zna ništa o mreži, a `transport` ne zna ništa o internoj strukturi codeca (prima bajtove kodiranog frejma).
-- `registrar` ne uvozi `codec` ni `transport`.
-- `client` povezuje sve module; `registrar` koristi samo `signaling`.
-
-```mermaid
-flowchart LR
-    client --> signaling
-    client --> codec
-    client --> transport
-    registrar --> signaling
-```
-
-## 6. Konfiguracija (IP adrese i portovi)
-
-Ništa se ne fiksira u kodu. Vrijednosti dolaze iz okruženja (`.env`, vidi `.env.example`) ili argumenata komandne linije.
-
-| Varijabla | Značenje | Primjer (samo ilustracija) |
-|---|---|---|
-| `REGISTRAR_HOST` | adresa na kojoj klijent traži registrar | `192.168.1.10` |
-| `REGISTRAR_PORT` | TCP port registrara | `5060` |
-| `REGISTRAR_BIND` | adresa slušanja registrara (u kontejneru `0.0.0.0`) | `0.0.0.0` |
-| `CLIENT_VIDEO_IP` | IP klijenta koja se šalje u INVITE | automatski ili ručno |
-| `CLIENT_VIDEO_PORT` | UDP port za prijem videa | `5004` |
-
-Napomene:
-- Registrar u Dockeru mapira konfigurabilan port (`compose.yaml`).
-- Dva klijenta na istom računaru (testiranje) moraju imati različite `CLIENT_VIDEO_PORT` vrijednosti.
-- Argumenti komandne linije imaju prednost nad `.env`.
+`REGISTRAR_BIND` nije naziv koji čita postojeći kod. Planirane video varijable, kao što su zasebna IP adresa ili UDP port po klijentu, još nisu implementirani ugovor klijenta i ne treba ih tretirati kao aktivnu konfiguraciju.
