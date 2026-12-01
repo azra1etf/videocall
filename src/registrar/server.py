@@ -1,17 +1,18 @@
 """Ulazna tačka registrara.
 
-Trenutno je ovo minimalni TCP server koji samo prima konekcije na
-konfigurisanom portu, kako bi se registrar mogao pokrenuti u Docker
-kontejneru i kako bi se provjerilo da je port dostupan klijentima.
-
-Obrada signalizacijskih poruka (REGISTER, INVITE, ACK, BYE) bit će dodana
-u zasebnoj priči.
+Registrar sluša na TCP portu. Svaka poruka je jedna JSON linija
+(vidi `signaling.message`). Trenutno je podržan REGISTER; INVITE, ACK
+i BYE dodaju se u narednim pričama.
 """
 
 import argparse
 import asyncio
 import logging
 import os
+
+from signaling import message as msg
+from registrar.handlers import handle_message
+from registrar.registry import Registry
 
 log = logging.getLogger("registrar")
 
@@ -31,29 +32,70 @@ def parse_args(argv=None):
         "--port",
         type=int,
         default=int(os.getenv("REGISTRAR_PORT", DEFAULT_PORT)),
-        help="port registrara (default: REGISTRAR_PORT ili 5000)",
+        help="TCP port registrara (default: REGISTRAR_PORT ili 5000)",
     )
     return parser.parse_args(argv)
 
 
-async def handle_tcp(reader, writer):
-    peer = writer.get_extra_info("peername")
-    log.info("TCP konekcija od %s", peer)
-    try:
-        while data := await reader.read(4096):
-            log.info("TCP %s -> %r", peer, data[:200])
-    except (ConnectionError, OSError) as exc:
-        log.warning("TCP greška za %s: %s", peer, exc)
-    finally:
-        writer.close()
-        log.info("TCP konekcija zatvorena: %s", peer)
+class RegistrarServer:
+    def __init__(self, registry=None):
+        self.registry = registry if registry is not None else Registry()
+
+    async def handle_connection(self, reader, writer):
+        peer = writer.get_extra_info("peername")
+        peer_address = f"{peer[0]}:{peer[1]}" if peer else "unknown"
+        log.info("Nova konekcija: %s", peer_address)
+        try:
+            while True:
+                try:
+                    line = await reader.readline()
+                except ValueError:
+                    # linija duža od dozvoljenog limita; ne može se pouzdano nastaviti
+                    await self._send(writer, msg.make_error_response(msg.BAD_REQUEST))
+                    break
+                if not line:
+                    break  # klijent je zatvorio konekciju
+                if not line.strip():
+                    continue
+
+                try:
+                    request = msg.decode(line)
+                except msg.ProtocolError as exc:
+                    log.info("Neispravna poruka od %s: %s", peer_address, exc)
+                    await self._send(writer, msg.make_error_response(msg.BAD_REQUEST))
+                    continue
+
+                try:
+                    response = handle_message(request, writer, peer_address, self.registry)
+                except Exception:  # greška u handleru ne smije srušiti server
+                    log.exception("Greška pri obradi poruke od %s", peer_address)
+                    response = msg.make_error_response(msg.BAD_REQUEST)
+                await self._send(writer, response)
+        except (ConnectionError, OSError) as exc:
+            log.warning("Konekcija %s prekinuta: %s", peer_address, exc)
+        finally:
+            removed = self.registry.remove_by_connection(writer)
+            if removed:
+                log.info("Odjavljen %s (konekcija zatvorena)", removed)
+            writer.close()
+            log.info("Konekcija zatvorena: %s", peer_address)
+
+    @staticmethod
+    async def _send(writer, message):
+        writer.write(msg.encode(message))
+        await writer.drain()
+
+    async def start(self, host, port):
+        return await asyncio.start_server(
+            self.handle_connection, host, port, limit=msg.MAX_MESSAGE_SIZE
+        )
 
 
-async def run(host, port):
-    tcp_server = await asyncio.start_server(handle_tcp, host, port)
+async def run(host, port, registry=None):
+    server = await RegistrarServer(registry).start(host, port)
     log.info("Registrar sluša na %s:%d (TCP)", host, port)
-    async with tcp_server:
-        await tcp_server.serve_forever()
+    async with server:
+        await server.serve_forever()
 
 
 def main(argv=None):
