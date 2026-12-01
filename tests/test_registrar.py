@@ -146,8 +146,81 @@ def test_server_keeps_working_after_bad_message(registrar):
         assert conn.register("alice")["status_code"] == 200
 
 
-def test_unsupported_method_gets_501(registrar):
-    port, _ = registrar
-    with RegistrarConnection("127.0.0.1", port) as conn:
-        request = msg.make_request(msg.INVITE, "alice", "bob")
-        assert conn.request(request)["status_code"] == 501
+def test_invite_is_forwarded_to_registered_callee(registrar):
+    port, registry = registrar
+    with RegistrarConnection("127.0.0.1", port) as alice, \
+            RegistrarConnection("127.0.0.1", port) as bob:
+        assert alice.register("alice")["status_code"] == 200
+        assert bob.register("bob")["status_code"] == 200
+        invite = msg.make_request(msg.INVITE, "alice", "bob", call_id="call-1", sequence=2)
+        alice.send(invite)
+        assert bob.receive() == invite
+        assert registry.lookup_call("call-1").caller == "alice"
+
+
+def test_full_invite_ack_and_bye_flow_is_routed(registrar):
+    port, registry = registrar
+    with RegistrarConnection("127.0.0.1", port) as alice, \
+            RegistrarConnection("127.0.0.1", port) as bob:
+        alice.register("alice")
+        bob.register("bob")
+        invite = msg.make_request(msg.INVITE, "alice", "bob", call_id="call-1", sequence=2)
+        alice.send(invite)
+        assert bob.receive() == invite
+
+        ringing = msg.make_response(invite, msg.RINGING, sender="bob")
+        bob.send(ringing)
+        assert alice.receive() == ringing
+        accepted = msg.make_response(invite, msg.ACCEPTED, sender="bob")
+        bob.send(accepted)
+        assert alice.receive() == accepted
+
+        ack = msg.make_request(msg.ACK, "alice", "bob", call_id="call-1", sequence=3)
+        alice.send(ack)
+        assert bob.receive() == ack
+        assert registry.lookup_call("call-1").phase == "ACTIVE"
+
+        bye = msg.make_request(msg.BYE, "bob", "alice", call_id="call-1", sequence=3)
+        bob.send(bye)
+        assert alice.receive() == bye
+        ok = msg.make_response(bye, msg.OK, sender="alice")
+        alice.send(ok)
+        assert bob.receive() == ok
+        assert registry.lookup_call("call-1") is None
+        assert registry.lookup("alice").status == "IDLE"
+        assert registry.lookup("bob").status == "IDLE"
+
+
+def test_rejection_is_forwarded_and_releases_users(registrar):
+    port, registry = registrar
+    with RegistrarConnection("127.0.0.1", port) as alice, \
+            RegistrarConnection("127.0.0.1", port) as bob:
+        alice.register("alice")
+        bob.register("bob")
+        invite = msg.make_request(msg.INVITE, "alice", "bob", call_id="call-1", sequence=2)
+        alice.send(invite)
+        bob.receive()
+        rejected = msg.make_response(invite, msg.REJECTED, sender="bob")
+        bob.send(rejected)
+        assert alice.receive() == rejected
+        assert registry.lookup_call("call-1") is None
+        assert registry.lookup("alice").status == "IDLE"
+        assert registry.lookup("bob").status == "IDLE"
+
+
+def test_spoofed_sender_and_invalid_transition_get_400_without_state_change(registrar):
+    port, registry = registrar
+    with RegistrarConnection("127.0.0.1", port) as alice, \
+            RegistrarConnection("127.0.0.1", port) as bob:
+        alice.register("alice")
+        bob.register("bob")
+        spoofed = msg.make_request(msg.INVITE, "bob", "alice", call_id="call-1", sequence=2)
+        assert alice.request(spoofed)["status_code"] == 400
+        assert registry.lookup_call("call-1") is None
+
+        invite = msg.make_request(msg.INVITE, "alice", "bob", call_id="call-1", sequence=2)
+        alice.send(invite)
+        bob.receive()
+        invalid_ack = msg.make_request(msg.ACK, "alice", "bob", call_id="call-1", sequence=3)
+        assert alice.request(invalid_ack)["status_code"] == 400
+        assert registry.lookup_call("call-1").phase == "WAITING_FOR_ANSWER"

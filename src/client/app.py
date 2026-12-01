@@ -11,9 +11,14 @@ import os
 
 from signaling import message as msg
 from client.connection import RegistrarConnection
+from client.call_controller import CallController
 
 HELP = """Komande:
   register <ime>   prijava na registrar
+  call <ime>       pozovi korisnika
+  accept           prihvati dolazni poziv
+  reject           odbij dolazni poziv
+  hangup           prekini aktivni poziv
   help             spisak komandi
   quit             izlaz"""
 
@@ -28,25 +33,20 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def do_register(conn: RegistrarConnection, username: str) -> bool:
-    if not conn.connected:
-        conn.connect()
-    response = conn.register(username)
-    if response["status_code"] == 200:
-        print(f"Registrovan kao {username}.")
-        return True
-    print(f"Registracija nije uspjela: {response['status_code']} {response['status_phrase']}")
-    return False
+def do_register(controller: CallController, username: str) -> bool:
+    return controller.register(username)
 
 
 def main(argv=None):
     args = parse_args(argv)
     conn = RegistrarConnection(args.host, args.port)
+    controller = CallController(conn, notify=print)
+    controller.start()
     print(f"Registrar: {args.host}:{args.port}. Upiši 'help' za komande.")
 
     try:
         if args.user:
-            do_register(conn, args.user)
+            do_register(controller, args.user)
 
         while True:
             try:
@@ -67,7 +67,27 @@ def main(argv=None):
                     if len(params) != 1:
                         print("Upotreba: register <ime>")
                         continue
-                    do_register(conn, params[0])
+                    do_register(controller, params[0])
+                elif command == "call":
+                    if len(params) != 1:
+                        print("Upotreba: call <ime>")
+                    else:
+                        controller.call(params[0])
+                elif command == "accept":
+                    if params:
+                        print("Upotreba: accept")
+                    else:
+                        controller.accept()
+                elif command == "reject":
+                    if params:
+                        print("Upotreba: reject")
+                    else:
+                        controller.reject()
+                elif command == "hangup":
+                    if params:
+                        print("Upotreba: hangup")
+                    else:
+                        controller.hangup()
                 else:
                     print(f"Nepoznata komanda '{command}'. Upiši 'help'.")
             except (ConnectionError, OSError) as exc:
@@ -78,6 +98,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         print()
     finally:
+        controller.stop()
         conn.close()
         print("Doviđenja.")
 
