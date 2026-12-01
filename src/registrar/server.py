@@ -66,11 +66,18 @@ class RegistrarServer:
                     continue
 
                 try:
-                    response = handle_message(request, writer, peer_address, self.registry)
+                    outgoing = handle_message(request, writer, peer_address, self.registry)
                 except Exception:  # greška u handleru ne smije srušiti server
                     log.exception("Greška pri obradi poruke od %s", peer_address)
-                    response = msg.make_error_response(msg.BAD_REQUEST)
-                await self._send(writer, response)
+                    outgoing = [(writer, msg.make_error_response(msg.BAD_REQUEST))]
+                for target, response in outgoing:
+                    try:
+                        await self._send(target, response)
+                    except (ConnectionError, OSError) as exc:
+                        removed = self.registry.remove_by_connection(target)
+                        log.warning("Slanje prema %s nije uspjelo: %s", removed or "klijentu", exc)
+                        if target is writer:
+                            return
         except (ConnectionError, OSError) as exc:
             log.warning("Konekcija %s prekinuta: %s", peer_address, exc)
         finally:
