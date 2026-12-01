@@ -1,0 +1,12 @@
+services:
+  registrar:
+    build: .
+    image: videocall-registrar
+    container_name: videocall-registrar
+    environment:
+      REGISTRAR_BIND_HOST: 0.0.0.0
+      REGISTRAR_PORT: ${REGISTRAR_PORT:-5000}
+    ports:
+      # host:kontejner; port se mijenja preko REGISTRAR_PORT u .env
+      - "${REGISTRAR_PORT:-5000}:${REGISTRAR_PORT:-5000}/tcp"
+    restart: unless-stopped
