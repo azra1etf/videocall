@@ -34,6 +34,14 @@ Pozivalac prelazi kroz `IDLE`, `CALLING`, `RINGING` i `IN_CALL`. Pozvani klijent
 
 Klijent povezuje signalizaciju, video codec, UDP transport, kameru i prikaz slike. Codec obrađuje frejmove, a transport ih fragmentira i sastavlja bez poznavanja interne strukture kodeka.
 
+### Codec
+
+Codec je zamišljen po uzoru na JPEG. Prvi implementirani koraci obrade su podjela kanala slike na blokove 8 × 8 i dvodimenzionalna DCT.
+
+Modul `codec.blocks` dijeli kanal visine `H` i širine `W` na blokove i sastavlja ih natrag. Dimenzije koje nisu djeljive s 8 dopunjavaju se ponavljanjem rubnih piksela, a pri sastavljanju se dopuna odbacuje, pa se vraća kanal originalnih dimenzija. Blokovi se čuvaju u nizu oblika `(redovi blokova, kolone blokova, 8, 8)`.
+
+Modul `codec.dct` računa DCT-II i inverznu DCT pomoću funkcija `scipy.fft.dct` i `scipy.fft.idct` s ortogonalnom normalizacijom (`norm="ortho"`), po redovima, a zatim po kolonama svakog bloka. Podjela, sastavljanje i transformacije rade nad cijelim nizom blokova odjednom, bez petlji po pojedinačnim blokovima. Bez kvantizacije je rekonstrukcija tačna do numeričke greške računanja s pokretnim zarezom.
+
 ## Tok poziva
 
 ```mermaid
@@ -69,7 +77,7 @@ sequenceDiagram
 | `signaling` | JSON format poruka, validacija i pomoćne funkcije za zahtjeve i odgovore. |
 | `registrar` | TCP server, memorijski imenik i obrada signalizacije. |
 | `client` | Terminalski interfejs, TCP veza prema registraru i mašina stanja poziva. |
-| `codec` | Kodiranje i dekodiranje slike. |
+| `codec` | Kodiranje i dekodiranje slike: blokovi 8 × 8 i DCT. |
 | `transport` | UDP video paketi, fragmentacija i sastavljanje frejmova. |
 
 `registrar` koristi samo `signaling`; ne obrađuje video. `codec` ne zna ništa o mreži, a `transport` radi s kodiranim bajtovima. `client` povezuje te module.
