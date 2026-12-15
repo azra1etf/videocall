@@ -1,6 +1,7 @@
 # ADR-001: Transport signalizacije
 
 * **Status:** Prihvaćeno
+* **Datum:** 2026-11-30
 * **Kontekst:** Video poziv — signalizacijski protokol
 
 ## Kontekst i problem

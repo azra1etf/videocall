@@ -1,6 +1,7 @@
 # ADR-002: Usmjeravanje signalizacije preko registrara
 
 * **Status:** Prihvaćeno
+* **Datum:** 2026-11-30
 * **Kontekst:** Video poziv — uspostava poziva
 
 ## Kontekst i problem
