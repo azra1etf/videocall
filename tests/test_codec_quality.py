@@ -1,10 +1,13 @@
 """Testovi kvaliteta rekonstruisane slike (PSNR) za vlastiti video codec."""
 
 import importlib
+from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 
+from codec.frame_format import VERSION, unpack_frame
 from codec.metrics import mse, psnr
 
 FRAME_HEIGHT = 240
@@ -72,6 +75,8 @@ REFERENCE_IMAGES = {
     "color_bars": _make_color_bars(),
 }
 
+NATURAL_REFERENCE_IMAGE = Path(__file__).parent / "fixtures" / "reference_image.png"
+
 
 def _resolve_codec():
     """Pronalazi funkcije kodiranja i dekodiranja nakon spajanja PB-18."""
@@ -131,3 +136,25 @@ def test_higher_quality_factor_improves_or_preserves_psnr(image_name):
 
     assert psnr_values[0] <= psnr_values[1] <= psnr_values[2]
     assert psnr_values[-1] > psnr_values[0]
+
+
+@pytest.mark.parametrize("quality", [20, 50, 75, 90])
+def test_codec_handles_natural_reference_image(quality):
+    bgr = cv2.imread(str(NATURAL_REFERENCE_IMAGE), cv2.IMREAD_COLOR)
+    assert bgr is not None
+    original = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    assert original.shape == (FRAME_HEIGHT, FRAME_WIDTH, 3)
+    assert original.dtype == np.uint8
+
+    encode_fn, decode_fn = _resolve_codec()
+    encoded = encode_fn(original, quality=quality)
+    reconstructed = decode_fn(encoded)
+    _, _, _, metadata = unpack_frame(encoded)
+
+    assert reconstructed.shape == original.shape
+    assert reconstructed.dtype == np.uint8
+    assert len(encoded) > 10
+    assert metadata.version == VERSION
+    assert (metadata.width, metadata.height, metadata.quality) == (FRAME_WIDTH, FRAME_HEIGHT, quality)
+    assert mse(original, reconstructed) >= 0.0
+    assert np.isfinite(psnr(original, reconstructed))
