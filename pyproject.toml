@@ -16,7 +16,8 @@ video = [
     "opencv-python"
 ]
 dev = [
-    "pytest"
+    "pytest",
+    "rich"
 ]
 
 [tool.setuptools.packages.find]

@@ -11,6 +11,10 @@ import time
 
 import cv2
 import numpy as np
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import BarColumn, Progress, TaskID, TaskProgressColumn, TextColumn, TimeElapsedColumn
+from rich.table import Table
 
 from codec.jpeg_like import decode_frame, encode_frame
 from codec.metrics import mse, psnr
@@ -76,7 +80,8 @@ def compression_metrics(raw_size: int, encoded_size: int, fps: float) -> tuple[f
 
 
 def benchmark_frame(
-    rgb: np.ndarray, quality: int, repeat: int, fps: float, warmup: int = 3
+    rgb: np.ndarray, quality: int, repeat: int, fps: float, warmup: int = 3,
+    progress: Progress | None = None, task_id: TaskID | None = None,
 ) -> tuple[BenchmarkResult, np.ndarray]:
     """Mjeri codec za jedan quality; disk, prikaz i metrike nisu dio tajminga."""
     if repeat < 1:
@@ -95,6 +100,8 @@ def benchmark_frame(
         started = time.perf_counter()
         encoded = encode_frame(rgb, quality=quality)
         encode_seconds.append(time.perf_counter() - started)
+        if progress is not None and task_id is not None:
+            progress.advance(task_id)
 
     decode_seconds: list[float] = []
     reconstructed = np.empty_like(rgb)
@@ -102,6 +109,8 @@ def benchmark_frame(
         started = time.perf_counter()
         reconstructed = decode_frame(encoded)
         decode_seconds.append(time.perf_counter() - started)
+        if progress is not None and task_id is not None:
+            progress.advance(task_id)
 
     encode_ms = median(encode_seconds) * 1000
     decode_ms = median(decode_seconds) * 1000
@@ -128,31 +137,22 @@ def _format_number(value: float) -> str:
     return "inf" if np.isinf(value) else f"{value:.2f}"
 
 
-def print_results(image_path: Path, rgb: np.ndarray, repeat: int, fps: float, results: list[BenchmarkResult]) -> None:
-    print(f"Slika: {image_path}")
-    print(f"Rezolucija: {rgb.shape[1]}x{rgb.shape[0]} | Sirovi RGB frame: {rgb.nbytes} B")
-    print(f"Ponavljanja: {repeat} | Ciljani FPS za procjenu bitratea: {fps:g}")
-    print()
-    headers = ("Q", "MSE", "PSNR dB", "VDCF B", "Omjer", "Smanj. %", "Enc ms", "Dec ms", "Enc FPS", "Dec FPS", "RT FPS", "Bitrate kbit/s")
-    widths = (4, 12, 10, 10, 9, 10, 9, 9, 9, 9, 9, 17)
-    print(" ".join(f"{header:>{width}}" for header, width in zip(headers, widths)))
+def print_results(image_path: Path, rgb: np.ndarray, repeat: int, fps: float, results: list[BenchmarkResult], console: Console | None = None) -> None:
+    console = console or Console()
+    console.print(Panel(f"[bold]VIDEO CALL[/bold]\nJPEG-like Codec Benchmark\n\nImage: {image_path}\nResolution: {rgb.shape[1]}x{rgb.shape[0]}\nRaw RGB frame: {rgb.nbytes} B\nRepeats: {repeat}\nTarget FPS: {fps:g}", border_style="blue"))
+    quality_table = Table(title="Quality and Compression", expand=True)
+    for name in ("Q", "MSE", "PSNR dB", "VDCF B", "Ratio", "Reduction %", "Est. bitrate kbit/s"):
+        quality_table.add_column(name, justify="right")
+    performance_table = Table(title="Processing Performance", expand=True)
+    for name in ("Q", "Encode ms", "Decode ms", "Encode FPS", "Decode FPS", "Round-trip FPS"):
+        performance_table.add_column(name, justify="right")
     for result in results:
-        values = (
-            str(result.quality),
-            _format_number(result.mse),
-            _format_number(result.psnr_db),
-            str(result.encoded_size_bytes),
-            _format_number(result.compression_ratio),
-            _format_number(result.reduction_percent),
-            _format_number(result.encode_time_ms),
-            _format_number(result.decode_time_ms),
-            _format_number(result.encode_fps),
-            _format_number(result.decode_fps),
-            _format_number(result.roundtrip_fps),
-            _format_number(result.estimated_bitrate_kbps),
-        )
-        print(" ".join(f"{value:>{width}}" for value, width in zip(values, widths)))
-    print("Bitrate je procjena za kompletan VDCF frame; ne ukljucuje UDP/IP overhead.")
+        quality_table.add_row(str(result.quality), _format_number(result.mse), _format_number(result.psnr_db), str(result.encoded_size_bytes), _format_number(result.compression_ratio), _format_number(result.reduction_percent), _format_number(result.estimated_bitrate_kbps))
+        performance_table.add_row(str(result.quality), _format_number(result.encode_time_ms), _format_number(result.decode_time_ms), _format_number(result.encode_fps), _format_number(result.decode_fps), _format_number(result.roundtrip_fps))
+    console.print(quality_table)
+    console.print(performance_table)
+    best = f"Highest PSNR: Q={max(results, key=lambda r: r.psnr_db).quality}; Smallest frame / highest ratio: Q={min(results, key=lambda r: r.encoded_size_bytes).quality}; Fastest encode: Q={min(results, key=lambda r: r.encode_time_ms).quality}; Fastest decode: Q={min(results, key=lambda r: r.decode_time_ms).quality}."
+    console.print(Panel(best + " FPS and bitrate are codec-based estimates, not network measurements.", title="Measured highlights", border_style="green"))
 
 
 def save_results(output_dir: Path, results: list[BenchmarkResult], reconstructed_frames: list[np.ndarray]) -> None:
@@ -191,10 +191,17 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     args = parse_arguments()
     rgb = load_rgb_image(args.image)
-    results_and_frames = [benchmark_frame(rgb, quality, args.repeat, args.fps) for quality in args.qualities]
+    console = Console()
+    results_and_frames = []
+    progress = Progress(TextColumn("[progress.description]{task.description}"), BarColumn(), TaskProgressColumn(), TimeElapsedColumn(), console=console)
+    task = progress.add_task("Benchmarking codec", total=len(args.qualities) * args.repeat * 2)
+    with progress:
+        for quality in args.qualities:
+            progress.update(task, description=f"Quality {quality}")
+            results_and_frames.append(benchmark_frame(rgb, quality, args.repeat, args.fps, progress=progress, task_id=task))
     results = [item[0] for item in results_and_frames]
     reconstructed_frames = [item[1] for item in results_and_frames]
-    print_results(Path(args.image), rgb, args.repeat, args.fps, results)
+    print_results(Path(args.image), rgb, args.repeat, args.fps, results, console)
     if args.output_dir:
         save_results(args.output_dir, results, reconstructed_frames)
     if args.show:

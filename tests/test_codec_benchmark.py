@@ -1,8 +1,9 @@
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
-from scripts.benchmark_codec import benchmark_frame, compression_metrics, load_rgb_image
+from scripts.benchmark_codec import BenchmarkResult, benchmark_frame, compression_metrics, load_rgb_image, print_results
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "reference_image.png"
@@ -39,3 +40,16 @@ def test_benchmark_frame_returns_valid_measurements_without_timing_thresholds():
     assert result.estimated_bitrate_kbps > 0
     assert reconstructed.shape == image.shape
     assert reconstructed.dtype == image.dtype
+
+
+def test_rich_benchmark_presentation_keeps_existing_result_values():
+    image = load_rgb_image(FIXTURE)
+    result = BenchmarkResult(75, 12.0, 37.3, 1234, 186.7, 99.4, 1.2, 0.8, 833.3, 1250.0, 500.0, 148.08)
+    console = Console(record=True, force_terminal=False, width=120)
+
+    print_results(FIXTURE, image, 20, 15, [result], console)
+
+    rendered = console.export_text()
+    assert "Quality and Compression" in rendered
+    assert "Processing Performance" in rendered
+    assert "1234" in rendered
